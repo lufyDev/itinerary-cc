@@ -1,0 +1,68 @@
+"""
+Terminal renderer over runner.run(). Checkpoint 1: no database, no web UI yet.
+
+    .venv/bin/python main.py "3 days in Goa, budget 15000, likes beaches and food"
+    .venv/bin/python main.py --inherited "..."    # show the un-isolated run
+"""
+import sys
+from pathlib import Path
+
+import runner
+
+DIM, BLUE, GREEN, RED, YELLOW, RESET = (
+    "\033[2m", "\033[34m", "\033[32m", "\033[31m", "\033[33m", "\033[0m",
+)
+WORKSPACE = Path(__file__).parent / "workspace"
+
+
+def one_line(value, width=90) -> str:
+    s = str(value).replace("\n", " ")
+    return s[:width] + ("…" if len(s) > width else "")
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if a != "--inherited"]
+    isolated = "--inherited" not in sys.argv[1:]
+    task = " ".join(args) or "3 days in Goa for 2 people, budget 20000 INR, beaches and food"
+
+    print(f"{YELLOW}itinerary-cc{RESET} {DIM}— claude code as the agent{RESET}")
+    print(f"{DIM}task: {task}{RESET}\n")
+
+    for ev in runner.run(task, WORKSPACE, isolated=isolated):
+        kind = ev["type"]
+
+        if kind == "session":
+            mode = "isolated" if isolated else "INHERITED from ~/.claude"
+            print(f"{DIM}session {ev['session_id'][:8]} · {ev['model']} · {mode}")
+            print(f"        {len(ev['tools'])} tools · {len(ev['mcp_servers'])} mcp servers{RESET}\n")
+
+        elif kind == "thinking":
+            print(f"{DIM}  thinking: {one_line(ev['text'])}{RESET}")
+
+        elif kind == "text":
+            print(f"\n{ev['text']}\n")
+
+        elif kind == "tool_start":
+            print(f"{BLUE}  {ev['name']}{RESET} {DIM}{one_line(ev['input'], 70)}{RESET}")
+
+        elif kind == "tool_result":
+            colour = GREEN if ev["ok"] else RED
+            print(f"{colour}    -> {one_line(ev['result'], 80)}{RESET}")
+
+        elif kind == "error":
+            print(f"{RED}! {ev['message']}{RESET}")
+
+        elif kind == "done":
+            u = ev["usage"]
+            status = "ok" if ev["ok"] else "failed"
+            print(f"{DIM}{'-' * 70}")
+            print(f"{status} · {ev['turns']} turns · {ev['ms'] / 1000:.1f}s · "
+                  f"${ev['usd']:.4f}")
+            print(f"tokens in {u['input']} · out {u['output']} · "
+                  f"cache read {u['cache_read']}{RESET}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

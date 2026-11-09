@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+workspace/
+workspace-ab/
+notes/raw-events.json

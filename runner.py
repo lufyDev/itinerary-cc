@@ -1,0 +1,168 @@
+"""
+The whole integration: launch Claude Code, read its events.
+
+This is the file that replaces ItineraryAI's agent. There is no loop here, no
+tool dispatch, no critic wiring -- Claude Code owns all of that. What's left is
+three jobs:
+
+    1. launch it with the right context and capabilities   (build_command)
+    2. read its event stream                               (run)
+    3. translate its vocabulary into ours                  (normalise)
+
+Job 3 matters more than it looks: every consumer downstream (CLI, Postgres
+writer, web UI) speaks our event dicts, so none of them know Claude Code
+exists. Same trick as mini-claude -- the renderers never imported an SDK.
+"""
+import json
+import subprocess
+from pathlib import Path
+from typing import Iterator
+
+ROOT = Path(__file__).parent.resolve()
+
+# Tools the agent may use without asking. `--allowedTools` governs PERMISSION,
+# not availability: the tool list stays long either way, this decides what runs
+# unattended. Anything not listed would stall waiting for a human.
+ALLOWED_TOOLS = ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebSearch", "WebFetch"]
+
+DEFAULT_MODEL = "sonnet"
+MAX_TURNS = 30
+
+
+def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) -> list[str]:
+    """
+    The isolation flags are the non-obvious part.
+
+    Run this without them and the subprocess inherits the *developer's* personal
+    Claude Code setup -- every MCP server they have connected, every plugin,
+    every slash command. Measured on this machine: 107 tools, 15 MCP servers
+    (including work Slack and Gmail), a ~40k-token system prompt on every turn,
+    and $0.0993 to write one 6-line file.
+
+    Three consequences, in order of how much they should scare you:
+      - security: your app's agent could read the developer's work Slack
+      - reproducibility: it behaves differently on every machine
+      - cost: you pay for a 40k-token prefix you never asked for
+    """
+    cmd = [
+        "claude", "-p", task,
+        "--output-format", "stream-json",   # NDJSON on stdout
+        "--verbose",                        # required alongside stream-json
+        "--model", model,
+        "--max-turns", str(MAX_TURNS),
+        "--permission-mode", "acceptEdits",  # unattended; it would hang otherwise
+        "--allowedTools", *ALLOWED_TOOLS,
+    ]
+    if isolated:
+        cmd += [
+            "--setting-sources", "project",  # this repo's .claude/ only, not ~/.claude/
+            "--strict-mcp-config",           # ignore every ambient MCP server
+        ]
+    return cmd
+
+
+def run(task: str, cwd: Path, model: str = DEFAULT_MODEL,
+        isolated: bool = True) -> Iterator[dict]:
+    """Launch Claude Code and yield normalised events until it exits."""
+    cwd.mkdir(parents=True, exist_ok=True)
+    cmd = build_command(task, model=model, isolated=isolated)
+
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, bufsize=1,
+    )
+
+    for line in proc.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            raw = json.loads(line)
+        except json.JSONDecodeError:
+            yield {"type": "error", "message": f"unparseable line: {line[:200]}"}
+            continue
+        yield from normalise(raw)
+
+    proc.wait()
+    stderr = proc.stderr.read().strip()
+    if proc.returncode != 0:
+        yield {"type": "error",
+               "message": f"claude exited {proc.returncode}: {stderr[:500]}"}
+
+
+def normalise(raw: dict) -> Iterator[dict]:
+    """
+    Claude Code's vocabulary -> ours.
+
+    Deliberately lossy: we keep the raw event too (callers that persist it can
+    store the original), but everything downstream renders off these few types.
+    """
+    kind, sub = raw.get("type"), raw.get("subtype")
+
+    if sub == "init":
+        yield {
+            "type": "session",
+            "session_id": raw.get("session_id"),
+            "model": raw.get("model"),
+            "cwd": raw.get("cwd"),
+            "tools": raw.get("tools", []),
+            "mcp_servers": [m.get("name") for m in raw.get("mcp_servers", [])],
+            "raw": raw,
+        }
+
+    elif kind == "assistant":
+        for block in raw.get("message", {}).get("content", []):
+            if block.get("type") == "text" and block.get("text", "").strip():
+                yield {"type": "text", "text": block["text"], "raw": raw}
+            elif block.get("type") == "thinking":
+                yield {"type": "thinking", "text": block.get("thinking", ""), "raw": raw}
+            elif block.get("type") == "tool_use":
+                yield {
+                    "type": "tool_start",
+                    "id": block.get("id"),
+                    "name": block.get("name"),
+                    "input": block.get("input", {}),
+                    "raw": raw,
+                }
+
+    elif kind == "user":
+        for block in raw.get("message", {}).get("content", []):
+            if block.get("type") == "tool_result":
+                yield {
+                    "type": "tool_result",
+                    "id": block.get("tool_use_id"),
+                    "ok": not block.get("is_error"),
+                    "result": _text_of(block.get("content")),
+                    "raw": raw,
+                }
+
+    elif kind == "result":
+        usage = raw.get("usage", {}) or {}
+        yield {
+            "type": "done",
+            "ok": sub == "success",
+            "answer": raw.get("result", ""),
+            "turns": raw.get("num_turns"),
+            "ms": raw.get("duration_ms"),
+            "usd": raw.get("total_cost_usd"),
+            "usage": {
+                "input": usage.get("input_tokens", 0),
+                "output": usage.get("output_tokens", 0),
+                "cache_read": usage.get("cache_read_input_tokens", 0),
+            },
+            "raw": raw,
+        }
+
+    # system/hook_*, rate_limit_event, stream_event and friends: kept verbatim
+    # so the Postgres writer can store them, but nothing renders them.
+    else:
+        yield {"type": "meta", "kind": kind, "subtype": sub, "raw": raw}
+
+
+def _text_of(content) -> str:
+    """tool_result content is a string, or a list of blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+    return "" if content is None else str(content)
