@@ -1,8 +1,12 @@
 """
-Terminal renderer over runner.run(). Checkpoint 1: no database, no web UI yet.
+Terminal renderer over runner.run(). Checkpoint 2: every run is persisted.
 
     .venv/bin/python main.py "3 days in Goa, budget 15000, likes beaches and food"
     .venv/bin/python main.py --inherited "..."    # show the un-isolated run
+    .venv/bin/python main.py --no-db "..."        # checkpoint-1 behaviour, pipe only
+
+Note how little changed to gain durability: one wrapper around the event
+stream. The rendering code below does not know a database exists.
 """
 import sys
 from pathlib import Path
@@ -13,6 +17,7 @@ DIM, BLUE, GREEN, RED, YELLOW, RESET = (
     "\033[2m", "\033[34m", "\033[32m", "\033[31m", "\033[33m", "\033[0m",
 )
 WORKSPACE = Path(__file__).parent / "workspace"
+FLAGS = {"--inherited", "--no-db"}
 
 
 def one_line(value, width=90) -> str:
@@ -21,17 +26,29 @@ def one_line(value, width=90) -> str:
 
 
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--inherited"]
-    isolated = "--inherited" not in sys.argv[1:]
+    flags = {a for a in sys.argv[1:] if a in FLAGS}
+    args = [a for a in sys.argv[1:] if a not in FLAGS]
+    isolated = "--inherited" not in flags
+    use_db = "--no-db" not in flags
     task = " ".join(args) or "3 days in Goa for 2 people, budget 20000 INR, beaches and food"
 
     print(f"{YELLOW}itinerary-cc{RESET} {DIM}— claude code as the agent{RESET}")
     print(f"{DIM}task: {task}{RESET}\n")
 
-    for ev in runner.run(task, WORKSPACE, isolated=isolated):
+    events = runner.run(task, WORKSPACE, isolated=isolated)
+    if use_db:
+        import db
+        db.init()
+        events = db.record(events, task=task, model=runner.DEFAULT_MODEL,
+                           isolated=isolated, cwd=str(WORKSPACE))
+
+    for ev in events:
         kind = ev["type"]
 
-        if kind == "session":
+        if kind == "run":
+            print(f"{DIM}run #{ev['run_id']} · recording to postgres{RESET}")
+
+        elif kind == "session":
             mode = "isolated" if isolated else "INHERITED from ~/.claude"
             print(f"{DIM}session {ev['session_id'][:8]} · {ev['model']} · {mode}")
             print(f"        {len(ev['tools'])} tools · {len(ev['mcp_servers'])} mcp servers{RESET}\n")
@@ -60,6 +77,8 @@ def main() -> int:
                   f"${ev['usd']:.4f}")
             print(f"tokens in {u['input']} · out {u['output']} · "
                   f"cache read {u['cache_read']}{RESET}")
+            if use_db:
+                print(f"{DIM}stored: .venv/bin/python runs.py show {ev['run_id']}{RESET}")
 
     return 0
 

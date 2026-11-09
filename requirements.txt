@@ -1,3 +1,10 @@
-# checkpoint 1 needs nothing beyond the standard library.
-# the `claude` CLI is the only real dependency, and it is installed separately:
+# Checkpoint 2 adds one dependency: the Postgres driver.
+psycopg[binary]==3.3.8
+
+# The `claude` CLI is the other real dependency, installed separately:
 #   npm install -g @anthropic-ai/claude-code   (then: claude  -> log in once)
+#
+# Postgres itself:
+#   brew install postgresql@17 && brew services start postgresql@17
+#   createdb itinerary_cc
+# Override the connection with ITINERARY_CC_DSN to point somewhere else.
