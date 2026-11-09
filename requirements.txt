@@ -1,0 +1,3 @@
+# checkpoint 1 needs nothing beyond the standard library.
+# the `claude` CLI is the only real dependency, and it is installed separately:
+#   npm install -g @anthropic-ai/claude-code   (then: claude  -> log in once)

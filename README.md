@@ -8,7 +8,7 @@ ItineraryAI is Gen 1 — I wrote the loop, the tools, the critic and the retry l
 against raw LLM calls. itinerary-cc is Gen 2 — the loop is a product I launch.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv            # macOS has python3, not python
 .venv/bin/python main.py "2 days in Goa for 2, budget 18000 INR, beaches and food"
 ```
 
