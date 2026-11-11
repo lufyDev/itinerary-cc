@@ -42,8 +42,21 @@ def main() -> int:
         events = db.record(events, task=task, model=runner.DEFAULT_MODEL,
                            isolated=isolated, cwd=str(WORKSPACE))
 
+    progress_open = False
+
     for ev in events:
         kind = ev["type"]
+
+        # `progress` arrives dozens of times per run, so it overwrites its own
+        # line with \r instead of scrolling. Anything else has to clear it first.
+        if kind == "progress":
+            print(f"\r{DIM}  thinking… {ev['thinking_tokens']} tokens{RESET}",
+                  end="", flush=True)
+            progress_open = True
+            continue
+        if progress_open:
+            print("\r" + " " * 40 + "\r", end="")
+            progress_open = False
 
         if kind == "run":
             print(f"{DIM}run #{ev['run_id']} · recording to postgres{RESET}")

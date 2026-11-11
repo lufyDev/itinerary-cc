@@ -204,3 +204,107 @@ def tool_usage() -> list[dict]:
 if __name__ == "__main__":
     init()
     print(f"schema applied to {DSN}")
+
+
+# --------------------------------------------------------------------------
+# replay, then tail -- what the browser actually consumes
+# --------------------------------------------------------------------------
+
+HEARTBEAT_SECS = 10.0
+
+
+def follow(run_id: int, after_seq: int = -1,
+           heartbeat: float = HEARTBEAT_SECS) -> Iterator[dict]:
+    """
+    Yield every event of a run from `after_seq` onward, then keep yielding as
+    new ones arrive, until the run stops being `running`.
+
+    This is the function that makes the web UI correct rather than merely live:
+
+      * **replay** is a plain SELECT, so a browser that connects late -- or
+        reconnects after a refresh -- sees everything it missed;
+      * **tail** waits on Postgres `LISTEN`, so there is no polling;
+      * the client tells us its last-seen `seq`, so replay and tail join with
+        no gap and no duplicate.
+
+    A second browser tab can follow a run it did not start. Nothing here talks
+    to the subprocess -- it only reads rows, which is why that works at all.
+
+    Yields `{"type": ...}` event payloads, plus `{"type": "_heartbeat"}` while
+    idle (proxies and load balancers drop a silent connection) and a final
+    `{"type": "_end", "run": {...}}` carrying the finished summary.
+    """
+    # autocommit: LISTEN must not sit inside a transaction, or notifications
+    # only arrive when that transaction commits.
+    with psycopg.connect(DSN, autocommit=True,
+                         row_factory=psycopg.rows.dict_row) as conn:
+        conn.execute("LISTEN run_changed")
+        last = after_seq
+
+        while True:
+            for row in _events_after(conn, run_id, last):
+                last = row["seq"]
+                yield {**row["payload"], "seq": row["seq"]}
+
+            run = conn.execute("SELECT * FROM runs WHERE id = %s",
+                               (run_id,)).fetchone()
+            if run is None:
+                yield {"type": "error", "message": f"no run {run_id}"}
+                return
+            if run["status"] != "running":
+                # One last sweep: a row may have landed between SELECTs.
+                for row in _events_after(conn, run_id, last):
+                    last = row["seq"]
+                    yield {**row["payload"], "seq": row["seq"]}
+                yield {"type": "_end", "run": _run_summary(run)}
+                return
+
+            # Block until something changes, or until it is time to say hello.
+            # The payload is just an id, so we re-SELECT either way.
+            woke = False
+            for _ in conn.notifies(timeout=heartbeat, stop_after=1):
+                woke = True
+            if not woke:
+                yield {"type": "_heartbeat"}
+
+
+def _events_after(conn, run_id: int, seq: int) -> list[dict]:
+    return conn.execute(
+        """SELECT seq, type, payload FROM events
+           WHERE run_id = %s AND seq > %s ORDER BY seq""",
+        (run_id, seq),
+    ).fetchall()
+
+
+def _run_summary(run: dict) -> dict:
+    """JSON-safe view of a runs row, for the browser."""
+    return {
+        "id": run["id"],
+        "task": run["task"],
+        "model": run["model"],
+        "isolated": run["isolated"],
+        "status": run["status"],
+        "started_at": run["started_at"].isoformat() if run["started_at"] else None,
+        "turns": run["turns"],
+        "duration_ms": run["duration_ms"],
+        "cost_usd": float(run["cost_usd"]) if run["cost_usd"] is not None else None,
+        "tokens_in": run["tokens_in"],
+        "tokens_out": run["tokens_out"],
+        "cache_read": run["cache_read"],
+        "answer": run["answer"],
+        "error": run["error"],
+    }
+
+
+def run_summary(run_id: int) -> Optional[dict]:
+    run = get_run(run_id)
+    return _run_summary(run) if run else None
+
+
+def list_runs_json(limit: int = 30) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT * FROM runs ORDER BY started_at DESC LIMIT %s""",
+            (limit,),
+        ).fetchall()
+    return [_run_summary(r) for r in rows]

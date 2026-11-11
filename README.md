@@ -12,17 +12,24 @@ python3 -m venv .venv                      # macOS has python3, not python
 .venv/bin/pip install -r requirements.txt
 createdb itinerary_cc                      # needs postgresql running
 
+.venv/bin/python server.py                 # web UI on http://127.0.0.1:8010
 .venv/bin/python main.py "2 days in Goa for 2, budget 18000 INR, beaches and food"
 .venv/bin/python runs.py list              # every run, cost and status
 .venv/bin/python runs.py show 3            # replay a run from the database
 .venv/bin/python runs.py models            # cost/latency per model, measured
 ```
 
+The browser never talks to the subprocess -- it reads rows and waits on
+Postgres `LISTEN`. So you can refresh mid-run and lose nothing, open the same
+run in two tabs, or close the browser and come back to a finished trip.
+
 | | |
 |---|---|
 | `runner.py` | the entire integration: launch, read NDJSON, translate events |
 | `db.py` | writes every event to Postgres on its way past, then reads it back |
 | `runs.py` | query what the agent has already done, without re-running it |
+| `server.py` | stdlib HTTP + SSE: replay a run from Postgres, then tail it live |
+| `static/index.html` | the trace UI -- run list, live trace, cost summary |
 | `main.py` | terminal renderer — unchanged by the database landing under it |
 | `.claude/CLAUDE.md` | what a good itinerary is — replaces per-node prompt assembly |
 | `scripts/validate_trip.py` | deterministic checks; CLAUDE.md tells the agent to run them |
@@ -39,5 +46,9 @@ Read the notes in order:
    model, and Python for a Node developer.
 3. [03-why-postgres.md](notes/03-why-postgres.md) — why a durable store beats a
    live-only stream, and what stays identical whichever generation you build in.
+4. [04-replay-then-tail.md](notes/04-replay-then-tail.md) — the web UI;
+   LISTEN/NOTIFY as a doorbell rather than a delivery mechanism, and the
+   measurement that turned 47 dead rows into a progress bar.
 
-Next: a web trace UI that replays a run from Postgres and then tails it live.
+Next: a critic subagent in `.claude/agents/` — the one piece ItineraryAI had
+that this still does not.

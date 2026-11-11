@@ -99,7 +99,19 @@ def normalise(raw: dict) -> Iterator[dict]:
     """
     kind, sub = raw.get("type"), raw.get("subtype")
 
-    if sub == "init":
+    # Claude Code ticks out a `system/thinking_tokens` event roughly every 200
+    # thinking tokens -- 47 of them in one measured run. Left as `meta` they are
+    # 47 dead rows; named, they are the only progress signal available while the
+    # model reasons without emitting text. The UI collapses them into one line.
+    if sub == "thinking_tokens":
+        yield {
+            "type": "progress",
+            "thinking_tokens": raw.get("estimated_tokens"),
+            "delta": raw.get("estimated_tokens_delta"),
+            "raw": raw,
+        }
+
+    elif sub == "init":
         yield {
             "type": "session",
             "session_id": raw.get("session_id"),
