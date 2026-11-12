@@ -251,12 +251,42 @@ sel("#go").onclick = async () => {
     });
     const body = await res.json();
     if (!res.ok) { alert(body.error || "failed to start"); return; }
+    sel("#task").value = "";
+    suggestionIdx++;              // next demo gets a different trip
+    showSuggestion();
     openRun(body.run_id);
   } finally {
     sel("#go").disabled = false;
   }
 };
-sel("#task").onkeydown = e => { if (e.key === "Enter") sel("#go").click(); };
+// ------------------------------------------------------------ suggestions
+// Tab fills the box with the suggested task, the way a shell completes a
+// command. The set rotates after each run, so a demo does not show the same
+// Goa trip five times running.
+const SUGGESTIONS = [
+  "3 days in Goa for 2 people, budget 20000 INR, beaches and food",
+  "2 days in Udaipur for 2 people, budget 16000 INR, palaces and lakes, travelling from Delhi",
+  "4 days in Meghalaya for 2 people, budget 30000 INR, waterfalls and trekking, travelling from Kolkata",
+  "2 days in Pondicherry for 2 people, budget 15000 INR, French quarter and seafood, travelling from Chennai",
+  "5 days in Ladakh for 2 people, budget 55000 INR, monasteries and high passes, travelling from Delhi",
+];
+let suggestionIdx = Math.floor(Math.random() * SUGGESTIONS.length);
+const suggestion = () => SUGGESTIONS[suggestionIdx % SUGGESTIONS.length];
+
+function showSuggestion() {
+  sel("#task").placeholder = suggestion();
+}
+
+sel("#task").onkeydown = e => {
+  if (e.key === "Enter") return sel("#go").click();
+  if (e.key === "Tab" && !e.shiftKey && !sel("#task").value.trim()) {
+    // Only when the box is empty -- otherwise Tab must still move focus.
+    e.preventDefault();
+    sel("#task").value = suggestion();
+  }
+};
+
+showSuggestion();
 
 // Deep link: /#run=7 reopens that trace, and a refresh mid-run resumes it.
 // That only works because checkpoint 2 landed before checkpoint 3.
