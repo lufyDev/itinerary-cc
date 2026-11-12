@@ -65,6 +65,9 @@
              border-radius: 8px; padding: 10px 14px; margin: 12px 0;
              white-space: pre-wrap; }
   .ev.err { color: var(--red); font-family: var(--mono); font-size: 12px; }
+  /* work done by a subagent, inlined in the parent's stream */
+  .ev.sub { margin-left: 22px; border-left: 2px solid var(--amber); padding-left: 10px; }
+  .ev.text.sub { margin-left: 22px; }
   #foot { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px;
           color: var(--dim); font-family: var(--mono); font-size: 12px;
           white-space: pre-wrap; }
@@ -212,6 +215,9 @@ function render(ev) {
   }
   const stale = document.getElementById("progress");
   if (stale) stale.remove();   // real output supersedes the counter
+  // Subagent events are inlined in the parent's stream; indent them so the
+  // delegation is visible rather than looking like the planner's own work.
+  if (ev.parent) d.classList.add("sub");
   const atBottom =
     traceEl.scrollHeight - traceEl.scrollTop - traceEl.clientHeight < 60;
   traceEl.append(d);

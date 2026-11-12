@@ -32,6 +32,7 @@ run in two tabs, or close the browser and come back to a finished trip.
 | `static/index.html` | the trace UI -- run list, live trace, cost summary |
 | `main.py` | terminal renderer — unchanged by the database landing under it |
 | `.claude/CLAUDE.md` | what a good itinerary is — replaces per-node prompt assembly |
+| `.claude/agents/trip-critic.md` | a critic with its own context window, read-only tools, pinned to sonnet |
 | `scripts/validate_trip.py` | deterministic checks; CLAUDE.md tells the agent to run them |
 | `schema/trip.schema.json` | the contract the agent writes against |
 | `schema/db.sql` | two tables: `runs` (summary) and `events` (JSONB trace) |
@@ -49,6 +50,8 @@ Read the notes in order:
 4. [04-replay-then-tail.md](notes/04-replay-then-tail.md) — the web UI;
    LISTEN/NOTIFY as a doorbell rather than a delivery mechanism, and the
    measurement that turned 47 dead rows into a progress bar.
+5. [05-the-critic-subagent.md](notes/05-the-critic-subagent.md) — a critic with
+   its own context window; what code should check versus what a model should,
+   and why Gen 2 made the critic trivial and its loop bound advisory.
 
-Next: a critic subagent in `.claude/agents/` — the one piece ItineraryAI had
-that this still does not.
+Next: MCP — one server I write, one third-party — and hooks.

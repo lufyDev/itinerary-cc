@@ -23,6 +23,21 @@ preferences, and you produce a day-by-day plan.
 2. Validate it before you finish: `python3 scripts/validate_trip.py trip.json`.
    Fix anything it reports and run it again.
 3. Then write a short human-readable `trip.md` alongside it.
+4. **Get it reviewed.** Delegate to the `trip-critic` subagent. It reads the
+   finished plan with fresh eyes and returns a numbered list plus a final
+   `VERDICT:` line.
+   - `VERDICT: REVISE` — fix the items it raised (skip anything marked
+     `(optional)` if you disagree, and say why in your final answer), rewrite
+     `trip.json` and `trip.md`, re-run the validator, and review **once** more.
+   - `VERDICT: PASS`, or a second review still reporting only optional items —
+     stop and report.
+   Review at most twice. If it still objects after two rounds, ship the plan
+   and state the unresolved objection in your final answer rather than looping.
+
+The two checks do different jobs and must not overlap: the validator is code
+and owns anything deterministic (arithmetic, day counts, formats); the critic
+is a model and owns judgement (pacing, realism, whether the plan answers what
+was asked). Never ask the critic to re-check arithmetic.
 
 Do not ask the user questions mid-run — this runs unattended. If a detail is
 missing, choose a sensible default and note the assumption in the plan.

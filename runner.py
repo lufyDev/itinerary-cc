@@ -23,7 +23,14 @@ ROOT = Path(__file__).parent.resolve()
 # Tools the agent may use without asking. `--allowedTools` governs PERMISSION,
 # not availability: the tool list stays long either way, this decides what runs
 # unattended. Anything not listed would stall waiting for a human.
-ALLOWED_TOOLS = ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebSearch", "WebFetch"]
+ALLOWED_TOOLS = [
+    "Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebSearch", "WebFetch",
+    # Delegation to .claude/agents/. Named `Agent` since Claude Code v2.1.63;
+    # `Task` is the legacy alias, kept so an older CLI still works. Without
+    # this the critic subagent exists but can never be reached -- the run does
+    # not error, it just silently never delegates.
+    "Agent", "Task",
+]
 
 DEFAULT_MODEL = "sonnet"
 MAX_TURNS = 30
@@ -99,6 +106,12 @@ def normalise(raw: dict) -> Iterator[dict]:
     """
     kind, sub = raw.get("type"), raw.get("subtype")
 
+    # A subagent's own events are inlined into the parent's stream, and without
+    # this they are indistinguishable from the planner's. `parent_tool_use_id`
+    # is the id of the `Agent` tool_use that launched them, so it both marks
+    # them and says which delegation they belong to.
+    parent = raw.get("parent_tool_use_id")
+
     # Claude Code ticks out a `system/thinking_tokens` event roughly every 200
     # thinking tokens -- 47 of them in one measured run. Left as `meta` they are
     # 47 dead rows; named, they are the only progress signal available while the
@@ -125,15 +138,17 @@ def normalise(raw: dict) -> Iterator[dict]:
     elif kind == "assistant":
         for block in raw.get("message", {}).get("content", []):
             if block.get("type") == "text" and block.get("text", "").strip():
-                yield {"type": "text", "text": block["text"], "raw": raw}
+                yield {"type": "text", "text": block["text"], "parent": parent, "raw": raw}
             elif block.get("type") == "thinking":
-                yield {"type": "thinking", "text": block.get("thinking", ""), "raw": raw}
+                yield {"type": "thinking", "text": block.get("thinking", ""),
+                       "parent": parent, "raw": raw}
             elif block.get("type") == "tool_use":
                 yield {
                     "type": "tool_start",
                     "id": block.get("id"),
                     "name": block.get("name"),
                     "input": block.get("input", {}),
+                    "parent": parent,
                     "raw": raw,
                 }
 
@@ -145,6 +160,7 @@ def normalise(raw: dict) -> Iterator[dict]:
                     "id": block.get("tool_use_id"),
                     "ok": not block.get("is_error"),
                     "result": _text_of(block.get("content")),
+                    "parent": parent,
                     "raw": raw,
                 }
 

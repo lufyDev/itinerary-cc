@@ -58,6 +58,10 @@ def main() -> int:
             print("\r" + " " * 40 + "\r", end="")
             progress_open = False
 
+        # Subagent work is inlined in the parent's stream; indent it so a
+        # delegation reads as a delegation.
+        pad = "    " if ev.get("parent") else ""
+
         if kind == "run":
             print(f"{DIM}run #{ev['run_id']} · recording to postgres{RESET}")
 
@@ -67,17 +71,17 @@ def main() -> int:
             print(f"        {len(ev['tools'])} tools · {len(ev['mcp_servers'])} mcp servers{RESET}\n")
 
         elif kind == "thinking":
-            print(f"{DIM}  thinking: {one_line(ev['text'])}{RESET}")
+            print(f"{DIM}{pad}  thinking: {one_line(ev['text'])}{RESET}")
 
         elif kind == "text":
-            print(f"\n{ev['text']}\n")
+            print(f"\n{pad}{ev['text']}\n")
 
         elif kind == "tool_start":
-            print(f"{BLUE}  {ev['name']}{RESET} {DIM}{one_line(ev['input'], 70)}{RESET}")
+            print(f"{BLUE}{pad}  {ev['name']}{RESET} {DIM}{one_line(ev['input'], 70)}{RESET}")
 
         elif kind == "tool_result":
             colour = GREEN if ev["ok"] else RED
-            print(f"{colour}    -> {one_line(ev['result'], 80)}{RESET}")
+            print(f"{colour}{pad}    -> {one_line(ev['result'], 80)}{RESET}")
 
         elif kind == "error":
             print(f"{RED}! {ev['message']}{RESET}")
