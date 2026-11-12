@@ -288,6 +288,35 @@ sel("#task").onkeydown = e => {
 
 showSuggestion();
 
+// ------------------------------------------------------------- preferences
+// Remember the model and isolation toggle across reloads. Without this the
+// dropdown silently resets to sonnet, so a reload-then-Run costs ~7x more than
+// the last run did. Wrapped in try/catch because localStorage throws in a
+// private window, and a demo should not die over a remembered dropdown.
+const PREFS = "itinerary-cc:prefs";
+
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS) || "{}");
+    if (p.model && [...sel("#model").options].some(o => o.value === p.model)) {
+      sel("#model").value = p.model;
+    }
+    if (typeof p.isolated === "boolean") sel("#iso").checked = p.isolated;
+  } catch (_) { /* no storage: the HTML defaults stand */ }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS, JSON.stringify({
+      model: sel("#model").value, isolated: sel("#iso").checked,
+    }));
+  } catch (_) { /* nothing to do; the run still works */ }
+}
+
+sel("#model").onchange = savePrefs;
+sel("#iso").onchange = savePrefs;
+loadPrefs();
+
 // Deep link: /#run=7 reopens that trace, and a refresh mid-run resumes it.
 // That only works because checkpoint 2 landed before checkpoint 3.
 loadRuns().then(() => {
