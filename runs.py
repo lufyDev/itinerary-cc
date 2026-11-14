@@ -67,6 +67,9 @@ def cmd_show(run_id: int) -> None:
               f"/ cached {run['cache_read']}{RESET}")
     if run["error"]:
         print(f"{RED}error: {run['error']}{RESET}")
+    if run["status"] != "success":
+        print(f"{RED}! stopped mid-step -- trip.json / trip.md in the workspace "
+              f"are probably half-written. Do not trust them.{RESET}")
     print(f"{DIM}{'-' * 70}{RESET}")
 
     # Exactly what the browser will do in checkpoint 3: replay, then tail.

@@ -54,4 +54,8 @@ Read the notes in order:
    its own context window; what code should check versus what a model should,
    and why Gen 2 made the critic trivial and its loop bound advisory.
 
+6. [06-turns-and-the-async-agent.md](notes/06-turns-and-the-async-agent.md) —
+   what a turn actually counts, why a run died at `error_max_turns`, and the
+   discovery that `Agent` is asynchronous (one run, three `result` events).
+
 Next: MCP — one server I write, one third-party — and hooks.

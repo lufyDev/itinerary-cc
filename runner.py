@@ -14,6 +14,7 @@ writer, web UI) speaks our event dicts, so none of them know Claude Code
 exists. Same trick as mini-claude -- the renderers never imported an SDK.
 """
 import json
+from datetime import datetime
 import subprocess
 from pathlib import Path
 from typing import Iterator
@@ -32,8 +33,27 @@ ALLOWED_TOOLS = [
     "Agent", "Task",
 ]
 
+# Tools we actively take AWAY. `--allowedTools` is not the set of tools that
+# exist -- it only governs tools that would otherwise stop and ask, so a tool
+# that never prompts runs whether or not it is listed there. Measured: run 13
+# used SendMessage and ListAgents, neither of which was ever in ALLOWED_TOOLS.
+#
+# Why these two: a subagent runs in the BACKGROUND. The right way to wait for
+# one is to end your turn -- Claude Code wakes the parent when the report comes
+# back. `SendMessage` + `ListAgents` let the model try to wait *inside* a turn
+# instead, so it polls and sleeps; run 13 burned ~7 turns that way. Removing
+# them does not make delegation synchronous, it removes the only way to busy-
+# wait. `SendMessage` also *resumes* the critic, which still holds round one in
+# its context -- destroying the fresh-context property the critic exists for.
+DISALLOWED_TOOLS = ["SendMessage", "ListAgents"]
+
 DEFAULT_MODEL = "sonnet"
-MAX_TURNS = 30
+
+# Raised from 30 after run 13 died at `error_max_turns`. The budget was not
+# really too small -- run 12 did the same job in 23 turns -- but a critic round
+# plus a full revision is expensive, and the hard kill leaves half-written
+# files behind. Fix the waste first, then leave headroom.
+MAX_TURNS = 45
 
 
 def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) -> list[str]:
@@ -59,6 +79,7 @@ def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) 
         "--max-turns", str(MAX_TURNS),
         "--permission-mode", "acceptEdits",  # unattended; it would hang otherwise
         "--allowedTools", *ALLOWED_TOOLS,
+        "--disallowedTools", *DISALLOWED_TOOLS,
     ]
     if isolated:
         cmd += [
@@ -68,10 +89,38 @@ def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) 
     return cmd
 
 
+ARCHIVE = "archive"
+
+
+def prepare_workspace(cwd: Path) -> Path | None:
+    """
+    Move the previous run's output aside so every run starts on a clean desk.
+
+    Measured on run 13: with last run's `trip.json` still there, the agent's
+    `Write` was refused ("File has not been read yet"), so it read a 4-day
+    Meghalaya plan and *edited it into* a 3-day Goa plan -- about 4 wasted
+    turns, and every leftover field from the old plan was a chance to survive
+    into the new one.
+
+    Archive rather than delete: these are the only copy of work that cost real
+    money, and `workspace/` is gitignored.
+    """
+    cwd.mkdir(parents=True, exist_ok=True)
+    stale = [p for p in cwd.iterdir() if p.is_file() and not p.name.startswith(".")]
+    if not stale:
+        return None
+
+    dest = cwd / ARCHIVE / datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest.mkdir(parents=True, exist_ok=True)
+    for p in stale:
+        p.rename(dest / p.name)
+    return dest
+
+
 def run(task: str, cwd: Path, model: str = DEFAULT_MODEL,
         isolated: bool = True) -> Iterator[dict]:
     """Launch Claude Code and yield normalised events until it exits."""
-    cwd.mkdir(parents=True, exist_ok=True)
+    prepare_workspace(cwd)
     cmd = build_command(task, model=model, isolated=isolated)
 
     proc = subprocess.Popen(

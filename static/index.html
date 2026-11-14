@@ -72,6 +72,8 @@
           color: var(--dim); font-family: var(--mono); font-size: 12px;
           white-space: pre-wrap; }
   .live { color: var(--amber); }
+  #warn { border: 1px solid var(--red); border-radius: 8px; padding: 10px 14px;
+          margin: 14px 0 0; color: var(--red); font-size: 13px; }
   .empty { color: var(--dim); padding: 40px 0; text-align: center; }
 </style>
 
@@ -239,6 +241,20 @@ function finish(run) {
       "\ntokens in " + run.tokens_in + " · out " + run.tokens_out +
       " · cache read " + run.cache_read;
   traceEl.append(f);
+
+  // A run that did not finish was killed mid-step, so whatever is in the
+  // workspace is half-written. Say so -- the files look perfectly normal.
+  if (run.status !== "success") {
+    const w = document.createElement("div");
+    w.id = "warn";
+    w.textContent =
+      "This run did not finish" + (run.error ? " (" + run.error + ")" : "") +
+      ". It was stopped mid-step, so trip.json and trip.md in the workspace " +
+      "are probably half-written and may disagree with each other. Do not " +
+      "trust this output.";
+    traceEl.append(w);
+  }
+
   traceEl.scrollTop = traceEl.scrollHeight;
   loadRuns();
 }

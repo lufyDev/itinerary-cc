@@ -69,24 +69,51 @@ def attach_session(conn, run_id: int, ev: dict) -> None:
     conn.commit()
 
 
-def finish_run(conn, run_id: int, ev: dict) -> None:
+def accumulate_result(conn, run_id: int, ev: dict) -> None:
+    """
+    Fold one `result` event into the run row. **A run can emit several.**
+
+    This surprised me. The `Agent` tool is asynchronous: the parent delegates,
+    ends its turn, and Claude Code emits a `result`. When the subagent reports,
+    the parent wakes and runs again -- another `result`. Run 14 produced three
+    (7, 5 and 1 turns) for a single run.
+
+    So these are segments of one run, not separate runs:
+      - turns and duration and tokens ADD UP across them
+      - cost is the session total, reported again each time, so take the latest
+      - the answer is whatever the final segment said
+
+    Crucially this does NOT set `status` or `finished_at`. Marking the run
+    finished at the first `result` would be wrong twice over: the summary would
+    describe one segment instead of the run, and `follow()` stops tailing when
+    status leaves 'running' -- so every browser would disconnect mid-run while
+    the agent was still working. The run is closed in `close_run`, once the
+    process has actually exited.
+    """
     u = ev.get("usage", {}) or {}
     conn.execute(
         """UPDATE runs SET
-               status      = %s,
-               finished_at = now(),
-               turns       = %s,
-               duration_ms = %s,
+               turns       = coalesce(turns, 0)       + coalesce(%s, 0),
+               duration_ms = coalesce(duration_ms, 0) + coalesce(%s, 0),
+               tokens_in   = coalesce(tokens_in, 0)   + coalesce(%s, 0),
+               tokens_out  = coalesce(tokens_out, 0)  + coalesce(%s, 0),
+               cache_read  = coalesce(cache_read, 0)  + coalesce(%s, 0),
                cost_usd    = %s,
-               tokens_in   = %s,
-               tokens_out  = %s,
-               cache_read  = %s,
                answer      = %s
            WHERE id = %s""",
-        ("success" if ev.get("ok") else "error",
-         ev.get("turns"), ev.get("ms"), ev.get("usd"),
+        (ev.get("turns"), ev.get("ms"),
          u.get("input"), u.get("output"), u.get("cache_read"),
-         ev.get("answer"), run_id),
+         ev.get("usd"), ev.get("answer"), run_id),
+    )
+    conn.commit()
+
+
+def close_run(conn, run_id: int, ok: bool, error: Optional[str]) -> None:
+    """Set the final status, once -- after the subprocess has exited."""
+    conn.execute(
+        """UPDATE runs SET status = %s, finished_at = now(), error = %s
+           WHERE id = %s AND status = 'running'""",
+        ("success" if ok else "error", (error or None) and error[:2000], run_id),
     )
     conn.commit()
 
@@ -125,6 +152,7 @@ def record(events: Iterator[dict], task: str, model: str,
 
         seq = 0
         crashed: Optional[str] = None
+        last_ok: Optional[bool] = None     # None = no result event ever arrived
         try:
             for ev in events:
                 save_event(conn, run_id, seq, ev)
@@ -133,15 +161,24 @@ def record(events: Iterator[dict], task: str, model: str,
                 if ev["type"] == "session":
                     attach_session(conn, run_id, ev)
                 elif ev["type"] == "done":
-                    finish_run(conn, run_id, ev)
+                    # One run can emit several of these -- fold, do not replace.
+                    accumulate_result(conn, run_id, ev)
+                    last_ok = bool(ev.get("ok"))
 
                 yield {**ev, "run_id": run_id, "seq": seq - 1}
         except BaseException as exc:          # includes KeyboardInterrupt
             crashed = f"{type(exc).__name__}: {exc}"
             raise
         finally:
-            # A run left 'running' is a lie. Close it out either way.
-            fail_run(conn, run_id, crashed or "stream ended without a result event")
+            # A run left 'running' is a lie. Close it out either way, and only
+            # here -- the subprocess has exited by now, so this is the first
+            # moment we actually know how it went.
+            close_run(
+                conn, run_id,
+                ok=(last_ok is True and crashed is None),
+                error=crashed or (None if last_ok is not None
+                                  else "stream ended without a result event"),
+            )
 
 
 # --------------------------------------------------------------------------
