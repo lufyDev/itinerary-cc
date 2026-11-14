@@ -33,6 +33,8 @@ run in two tabs, or close the browser and come back to a finished trip.
 | `main.py` | terminal renderer — unchanged by the database landing under it |
 | `.claude/CLAUDE.md` | what a good itinerary is — replaces per-node prompt assembly |
 | `.claude/agents/trip-critic.md` | a critic with its own context window, read-only tools, pinned to sonnet |
+| `mcp/trip_memory.py` | an MCP server written by hand, stdlib only — past plans as institutional memory |
+| `.mcp.json` | two servers: mine, plus the official knowledge-graph server |
 | `scripts/validate_trip.py` | deterministic checks; CLAUDE.md tells the agent to run them |
 | `schema/trip.schema.json` | the contract the agent writes against |
 | `schema/db.sql` | two tables: `runs` (summary) and `events` (JSONB trace) |
@@ -58,4 +60,9 @@ Read the notes in order:
    what a turn actually counts, why a run died at `error_max_turns`, and the
    discovery that `Agent` is asynchronous (one run, three `result` events).
 
-Next: MCP — one server I write, one third-party — and hooks.
+7. [07-mcp.md](notes/07-mcp.md) — MCP is JSON-RPC over stdin/stdout; a server
+   written by hand next to one I didn't write, and why MCP costs more than a
+   function call for your own tools and almost nothing for everyone else's.
+
+Next: hooks — the answer to "review at most twice" being a sentence in a
+prompt rather than a rule.

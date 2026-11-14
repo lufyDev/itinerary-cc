@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "trip-memory": {
+      "command": "python3",
+      "args": ["${ITINERARY_CC_ROOT}/mcp/trip_memory.py"]
+    },
+    "memory": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "env": { "MEMORY_FILE_PATH": "${ITINERARY_CC_ROOT}/.memory.json" }
+    }
+  }
+}

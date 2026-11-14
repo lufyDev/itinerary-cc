@@ -5,3 +5,4 @@ __pycache__/
 workspace/
 workspace-ab/
 notes/raw-events.json
+.memory.json

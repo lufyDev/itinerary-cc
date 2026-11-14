@@ -33,6 +33,31 @@ Do not go looking for these with `find` — the paths above are correct.
 
 ## How to work
 
+0. **Check what we already know.** Call `list_past_trips` with the destination
+   first. If this agent has planned the place before, read the best match with
+   `get_past_trip` and build on it: reuse the named places, the fares and the
+   per-day costs that were already worked out, and improve on them rather than
+   inventing a fresh set of numbers.
+
+   Past plans are prior estimates by this same agent, not verified fact. Keep
+   any "unverified" caveats that came with them, and say in your final answer
+   which earlier trip you drew on.
+
+   Then call `search_nodes` for the destination. That is the knowledge graph:
+   facts someone actually **checked**, as opposed to plans someone wrote. The
+   two are different and must not be confused.
+
+0b. **Record what you verify.** Whenever a WebSearch confirms something durable
+   — a venue exists and its opening days, a realistic fare for a route, a
+   seasonal sunset time, a place that has closed down — write it to the
+   knowledge graph with `create_entities` / `add_observations`, tagged with the
+   destination. Keep each observation one short factual sentence and include
+   the date you checked it.
+
+   Do not record opinions, itineraries, or anything you merely assumed — only
+   things you verified. A future run will trust this, so a guess written here
+   is worse than nothing. You cannot delete from the graph, so write carefully.
+
 1. Write the plan to `trip.json`, matching `../schema/trip.schema.json`.
    The workspace is empty, so use `Write`; there is nothing to edit.
 2. Validate it before you finish: `python3 ../scripts/validate_trip.py trip.json`.

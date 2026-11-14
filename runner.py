@@ -14,6 +14,7 @@ writer, web UI) speaks our event dicts, so none of them know Claude Code
 exists. Same trick as mini-claude -- the renderers never imported an SDK.
 """
 import json
+import os
 from datetime import datetime
 import subprocess
 from pathlib import Path
@@ -31,6 +32,17 @@ ALLOWED_TOOLS = [
     # this the critic subagent exists but can never be reached -- the run does
     # not error, it just silently never delegates.
     "Agent", "Task",
+    # MCP tools are namespaced `mcp__<server>__<tool>` and need permitting like
+    # any other, or they stall waiting for a human who isn't there.
+    "mcp__trip-memory__list_past_trips",
+    "mcp__trip-memory__get_past_trip",
+    # Third-party: the official knowledge-graph server. Reads and appends only.
+    "mcp__memory__search_nodes",
+    "mcp__memory__open_nodes",
+    "mcp__memory__read_graph",
+    "mcp__memory__create_entities",
+    "mcp__memory__create_relations",
+    "mcp__memory__add_observations",
 ]
 
 # Tools we actively take AWAY. `--allowedTools` is not the set of tools that
@@ -45,7 +57,17 @@ ALLOWED_TOOLS = [
 # them does not make delegation synchronous, it removes the only way to busy-
 # wait. `SendMessage` also *resumes* the critic, which still holds round one in
 # its context -- destroying the fresh-context property the critic exists for.
-DISALLOWED_TOOLS = ["SendMessage", "ListAgents"]
+DISALLOWED_TOOLS = [
+    "SendMessage", "ListAgents",
+    # The knowledge graph is shared, long-lived state that outlives any one
+    # run. An unattended agent having a bad day should be able to add to it
+    # and never to erase it -- the same reasoning that makes the critic
+    # read-only. Listing them here is not belt-and-braces: leaving a tool out
+    # of ALLOWED_TOOLS does not remove it.
+    "mcp__memory__delete_entities",
+    "mcp__memory__delete_relations",
+    "mcp__memory__delete_observations",
+]
 
 DEFAULT_MODEL = "sonnet"
 
@@ -80,6 +102,12 @@ def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) 
         "--permission-mode", "acceptEdits",  # unattended; it would hang otherwise
         "--allowedTools", *ALLOWED_TOOLS,
         "--disallowedTools", *DISALLOWED_TOOLS,
+        # Our own servers. This is additive and separate from isolation:
+        # `--mcp-config` says which servers to load, `--strict-mcp-config`
+        # (below, isolated runs only) says "and no others". Together they mean
+        # exactly our list; without the second, the developer's personal
+        # servers come along too.
+        "--mcp-config", str(ROOT / ".mcp.json"),
     ]
     if isolated:
         cmd += [
@@ -126,6 +154,11 @@ def run(task: str, cwd: Path, model: str = DEFAULT_MODEL,
     proc = subprocess.Popen(
         cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1,
+        # `.mcp.json` refers to ${ITINERARY_CC_ROOT} so the committed config
+        # has no absolute path in it and works on anyone's machine. The
+        # subprocess's cwd is workspace/, so a relative path there would not
+        # resolve.
+        env={**os.environ, "ITINERARY_CC_ROOT": str(ROOT)},
     )
 
     for line in proc.stdout:
