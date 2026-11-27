@@ -1,0 +1,38 @@
+{
+  "$comment": [
+    "Hooks: our code, in our process, running before (or after) a tool call.",
+    "Loaded via runner.py's --settings <abs path>, NOT by ambient discovery:",
+    "settings are found relative to the cwd, and our cwd is workspace/.",
+    "",
+    "The path uses ${ITINERARY_CC_ROOT:-$CLAUDE_PROJECT_DIR}. runner.py exports",
+    "the first. The fallback matters because an unresolvable hook command is",
+    "fail-CLOSED -- it denies the tool call -- so anyone running `claude` by hand",
+    "from the repo root must still get a working path, not a blocked agent."
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${ITINERARY_CC_ROOT:-$CLAUDE_PROJECT_DIR}/hooks/guard.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${ITINERARY_CC_ROOT:-$CLAUDE_PROJECT_DIR}/hooks/guard.py\"",
+            "timeout": 40
+          }
+        ]
+      }
+    ]
+  }
+}

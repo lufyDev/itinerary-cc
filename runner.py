@@ -108,6 +108,15 @@ def build_command(task: str, model: str = DEFAULT_MODEL, isolated: bool = True) 
         # exactly our list; without the second, the developer's personal
         # servers come along too.
         "--mcp-config", str(ROOT / ".mcp.json"),
+        # Our hooks (.claude/settings.json). This has to be an explicit path for
+        # the same reason .mcp.json does: ambient settings are discovered
+        # relative to the CWD, and our cwd is workspace/, one level down. With
+        # only `--setting-sources project` the repo's hooks are silently absent
+        # -- measured: the guards never fired and nothing said so.
+        "--settings", str(ROOT / ".claude" / "settings.json"),
+        # Put every hook firing into the event stream, so a denial is visible in
+        # the trace and in Postgres instead of being invisible enforcement.
+        "--include-hook-events",
     ]
     if isolated:
         cmd += [
@@ -206,6 +215,26 @@ def normalise(raw: dict) -> Iterator[dict]:
             "raw": raw,
         }
 
+    # A hook firing. `hook_started` is noise -- the verdict is what matters, and
+    # it only exists on the response -- so only the response becomes an event.
+    # `decision` is None for the overwhelmingly common case: a guard that looked
+    # and allowed. Those are worth keeping anyway; "the cap was checked 4 times
+    # and never hit" is the evidence that the cap is doing nothing, which is a
+    # thing you want to be able to find out.
+    elif sub == "hook_response":
+        yield {
+            "type": "hook",
+            "name": raw.get("hook_name"),               # e.g. "PreToolUse:Bash"
+            "event": raw.get("hook_event"),
+            "decision": _hook_decision(raw.get("output")),
+            "reason": _hook_reason(raw.get("output")),
+            "parent": parent,
+            "raw": raw,
+        }
+
+    elif sub == "hook_started":
+        pass                                            # swallowed; see above
+
     elif sub == "init":
         yield {
             "type": "session",
@@ -267,6 +296,27 @@ def normalise(raw: dict) -> Iterator[dict]:
     # so the Postgres writer can store them, but nothing renders them.
     else:
         yield {"type": "meta", "kind": kind, "subtype": sub, "raw": raw}
+
+
+def _hook_payload(output) -> dict:
+    """A hook's stdout, parsed. It is a string of JSON, or not JSON at all."""
+    if not isinstance(output, str) or not output.strip():
+        return {}
+    try:
+        parsed = json.loads(output)
+    except json.JSONDecodeError:
+        return {}
+    return parsed.get("hookSpecificOutput", parsed) if isinstance(parsed, dict) else {}
+
+
+def _hook_decision(output) -> str | None:
+    p = _hook_payload(output)
+    return p.get("permissionDecision") or p.get("decision")
+
+
+def _hook_reason(output) -> str | None:
+    p = _hook_payload(output)
+    return p.get("permissionDecisionReason") or p.get("reason")
 
 
 def _text_of(content) -> str:

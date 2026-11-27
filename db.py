@@ -14,6 +14,7 @@ dicts, exactly as `runner.normalise` produced them.
 """
 import json
 import os
+import time
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -21,8 +22,16 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 # `postgresql:///itinerary_cc` means "local socket, current OS user, that db".
-# Override with ITINERARY_CC_DSN to point at a hosted Postgres later.
-DSN = os.environ.get("ITINERARY_CC_DSN", "postgresql:///itinerary_cc")
+# Where the database is, in order of preference:
+#   ITINERARY_CC_DSN   ours, wins over everything -- used to point a local run
+#                      at a scratch database without touching anything else
+#   DATABASE_URL       what every managed host injects (Railway, Render, Heroku,
+#                      Fly). Supporting it is the difference between deploying
+#                      and editing config in a dashboard.
+#   the local default  a Postgres on this machine
+DSN = (os.environ.get("ITINERARY_CC_DSN")
+       or os.environ.get("DATABASE_URL")
+       or "postgresql:///itinerary_cc")
 SCHEMA = Path(__file__).parent / "schema" / "db.sql"
 
 
@@ -249,9 +258,40 @@ if __name__ == "__main__":
 
 HEARTBEAT_SECS = 10.0
 
+# Paced replay: the longest we will sit still on one gap. A real run has a
+# 40-second WebSearch in it, and 40 seconds of nothing is indistinguishable
+# from a broken page.
+MAX_REPLAY_GAP_SECS = 2.5
+
+
+def replay_paced(conn, run_id: int, after_seq: int, speed: float) -> Iterator[dict]:
+    """
+    Re-stream a *finished* run at the pace it originally happened, sped up.
+
+    This exists for the public demo, and it is the clearest payoff of the
+    checkpoint-2 decision. The event log stored `at` on every row, so a finished
+    run is not a dead transcript -- it can be played back. A visitor watches the
+    planner think, call a tool, delegate to the critic and get blocked by a hook,
+    in the original order and the original rhythm, for no tokens and no API key.
+
+    `speed` is a multiplier: 4.0 means four times faster than it really was. Any
+    single gap is capped, because one 40-second WebSearch would otherwise look
+    exactly like a hung page.
+    """
+    rows = _events_after(conn, run_id, after_seq)
+    previous = None
+    for row in rows:
+        now = row.get("at")
+        if previous is not None and now is not None:
+            gap = (now - previous).total_seconds() / max(speed, 0.1)
+            if gap > 0:
+                time.sleep(min(gap, MAX_REPLAY_GAP_SECS))
+        previous = now
+        yield {**row["payload"], "seq": row["seq"]}
+
 
 def follow(run_id: int, after_seq: int = -1,
-           heartbeat: float = HEARTBEAT_SECS) -> Iterator[dict]:
+           heartbeat: float = HEARTBEAT_SECS, pace: float = 0.0) -> Iterator[dict]:
     """
     Yield every event of a run from `after_seq` onward, then keep yielding as
     new ones arrive, until the run stops being `running`.
@@ -277,6 +317,21 @@ def follow(run_id: int, after_seq: int = -1,
                          row_factory=psycopg.rows.dict_row) as conn:
         conn.execute("LISTEN run_changed")
         last = after_seq
+
+        # Paced replay only makes sense for a run that has already finished -- a
+        # live run is already arriving at its own pace. So this is decided once,
+        # up front, and then we fall through to the normal path either way.
+        if pace > 0:
+            run = conn.execute("SELECT * FROM runs WHERE id = %s",
+                               (run_id,)).fetchone()
+            if run is None:
+                yield {"type": "error", "message": f"no run {run_id}"}
+                return
+            if run["status"] != "running":
+                for ev in replay_paced(conn, run_id, last, pace):
+                    yield ev
+                yield {"type": "_end", "run": _run_summary(run)}
+                return
 
         while True:
             for row in _events_after(conn, run_id, last):
@@ -307,7 +362,7 @@ def follow(run_id: int, after_seq: int = -1,
 
 def _events_after(conn, run_id: int, seq: int) -> list[dict]:
     return conn.execute(
-        """SELECT seq, type, payload FROM events
+        """SELECT seq, type, payload, at FROM events
            WHERE run_id = %s AND seq > %s ORDER BY seq""",
         (run_id, seq),
     ).fetchall()

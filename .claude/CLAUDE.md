@@ -60,9 +60,11 @@ Do not go looking for these with `find` — the paths above are correct.
 
 1. Write the plan to `trip.json`, matching `../schema/trip.schema.json`.
    The workspace is empty, so use `Write`; there is nothing to edit.
-2. Validate it before you finish: `python3 ../scripts/validate_trip.py trip.json`.
-   Fix anything it reports and run it again. It checks arithmetic you are bad
-   at, so expect it to catch a total now and then.
+2. **The validator runs itself.** Every time you write `trip.json` it is checked
+   automatically, and if it fails you will be handed the problems without asking.
+   You do not need to run `../scripts/validate_trip.py` yourself — just fix what
+   comes back and write the file again. It checks arithmetic you are bad at, so
+   expect it to catch a total now and then.
 3. Then write a short human-readable `trip.md` alongside it.
 4. **Get it reviewed.** Delegate to the `trip-critic` subagent with the `Agent`
    tool. It reads the finished plan with fresh eyes and returns a numbered list
@@ -79,8 +81,25 @@ Do not go looking for these with `find` — the paths above are correct.
    `Agent` call returns its report to you directly, and `sleep` is always the
    wrong answer.
 
-   Review at most twice. If it still objects after two rounds, ship the plan
+   **You get two review rounds. This is a hard limit, not advice** — the third
+   `Agent` call is refused before it runs. When the budget is gone, ship the plan
    and state the unresolved objection in your final answer rather than looping.
+
+## What is enforced, and what is asked
+
+Most of this file is a request. A few things are not, and it is worth knowing
+which is which, because arguing with the second kind just wastes turns:
+
+| Rule | Kind | What happens |
+|---|---|---|
+| two review rounds | **enforced** | the third delegation is refused |
+| `trip.json` validates | **enforced** | checked on every write, failures handed back |
+| no `sleep` | **enforced** | the command is refused |
+| everything else here | asked | you are trusted to follow it |
+
+If something is refused, the refusal says why and what to do instead. Read it and
+adjust — do not look for another route to the same action, and do not stop to ask
+the user about it. Nothing above can be disabled from in here.
 
 The two checks do different jobs and must not overlap: the validator is code
 and owns anything deterministic (arithmetic, day counts, formats); the critic

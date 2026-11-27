@@ -66,6 +66,9 @@
              white-space: pre-wrap; }
   .ev.err { color: var(--red); font-family: var(--mono); font-size: 12px; }
   /* work done by a subagent, inlined in the parent's stream */
+  .ev.hook { background: #2a1416; border: 1px solid var(--red); border-radius: 6px;
+             padding: 8px 10px; font-size: 12px; line-height: 1.5; }
+  .ev.hook b { color: var(--red); font-weight: 600; }
   .ev.sub { margin-left: 22px; border-left: 2px solid var(--amber); padding-left: 10px; }
   .ev.text.sub { margin-left: 22px; }
   #foot { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px;
@@ -75,6 +78,10 @@
   #warn { border: 1px solid var(--red); border-radius: 8px; padding: 10px 14px;
           margin: 14px 0 0; color: var(--red); font-size: 13px; }
   .empty { color: var(--dim); padding: 40px 0; text-align: center; }
+  #ro:not(:empty) { margin: 0 0 10px; padding: 9px 12px; font-size: 12.5px;
+    line-height: 1.5; color: var(--amber); background: #231c0e;
+    border: 1px solid var(--amber); border-radius: 6px; }
+  #ro b { color: var(--amber); }
 </style>
 
 <header>
@@ -88,6 +95,8 @@
   <button id="go">Run</button>
 </header>
 
+<div id="ro"></div>
+
 <main>
   <div id="runs"></div>
   <div id="trace"><div class="empty">pick a run, or start one</div></div>
@@ -97,6 +106,29 @@
 const sel = s => document.querySelector(s);
 const runsEl = sel("#runs"), traceEl = sel("#trace");
 let current = null, lastSeq = -1, es = null;
+let guardChecks = 0, guardBlocks = 0;   // hook tallies, reset per run view
+// Filled from /api/config before anything else runs. One page serves both the
+// local dev server and the read-only public deployment; the server says which.
+let CONFIG = { readonly: false, replay_speed: 1 };
+
+async function loadConfig() {
+  try {
+    CONFIG = Object.assign(CONFIG, await (await fetch("/api/config")).json());
+  } catch (e) { /* an older server with no /api/config: stay in live mode */ }
+  if (!CONFIG.readonly) return;
+
+  // Say out loud what this deployment is and why, and take the controls away
+  // rather than leaving a Run button that 403s. A disabled control that
+  // explains itself beats an enabled one that fails.
+  for (const id of ["task", "model", "iso", "go"]) sel("#" + id).disabled = true;
+  sel("#task").placeholder = "read-only demo — pick a run on the left";
+  sel("#ro").innerHTML =
+    "<b>Replay demo.</b> These are real runs, recorded to Postgres as they " +
+    "happened, re-streamed here at " + CONFIG.replay_speed + "× speed. " +
+    "Starting new runs is disabled: each one costs real money and about two " +
+    "minutes, so a public Run button would be an unmetered spend endpoint. " +
+    "The repo runs live locally.";
+}
 
 const clip = (s, n) => s.length > n ? s.slice(0, n) + "…" : s;
 const esc = s => String(s).replace(/[&<>"]/g, c => (
@@ -125,6 +157,7 @@ function openRun(id) {
   if (es) { es.close(); es = null; }
   current = id;
   lastSeq = -1;                    // a fresh view always replays from the start
+  guardChecks = guardBlocks = 0;   // or the tally carries over from the last run
   traceEl.innerHTML = "";
   location.hash = "run=" + id;
   loadRuns();
@@ -136,7 +169,11 @@ function connect() {
   // We reconnect by hand rather than letting EventSource retry on its own,
   // because the resume point has to move: `after=lastSeq` is what makes replay
   // and tail join up with no gap and no duplicate.
-  es = new EventSource("/api/runs/" + current + "/stream?after=" + lastSeq);
+  // `pace=1` on the public deployment: the stored run is re-streamed at its
+  // original rhythm instead of dumped all at once. Same endpoint, same events,
+  // same renderer -- the only difference is that the server waits between rows.
+  es = new EventSource("/api/runs/" + current + "/stream?after=" + lastSeq +
+                       (CONFIG.readonly ? "&pace=1" : ""));
   es.onmessage = e => {
     const ev = JSON.parse(e.data);
     if (ev.seq != null) lastSeq = ev.seq;
@@ -209,6 +246,31 @@ function render(ev) {
       p.textContent = "thinking… " + ev.thinking_tokens + " tokens";
       traceEl.scrollTop = traceEl.scrollHeight;
       return;
+    }
+    // A guard fired. Allows are frequent and boring -- every Bash, every Write
+    // -- so they fold into one counter, the same trick as `progress`. A DENIAL
+    // is the most interesting event in the whole trace and gets a real row.
+    // Both are in Postgres either way; this is about what earns screen space.
+    case "hook": {
+      const blocked = ev.decision === "deny" || ev.decision === "block";
+      if (!blocked) {
+        guardChecks++;
+        let g = document.getElementById("guards");
+        if (!g) {
+          g = document.createElement("div");
+          g.id = "guards";
+          g.className = "ev meta";
+          traceEl.append(g);
+        }
+        g.textContent = "guards: " + guardChecks + " checks, " +
+          guardBlocks + " blocked";
+        return;
+      }
+      guardBlocks++;
+      d.className = "ev hook";
+      d.innerHTML = "<b>⛔ " + esc(ev.name) + " blocked this</b><br>" +
+        esc(clip(String(ev.reason || ""), 300));
+      break;
     }
     case "done":
       return;          // the summary arrives with _end
@@ -341,8 +403,12 @@ loadPrefs();
 
 // Deep link: /#run=7 reopens that trace, and a refresh mid-run resumes it.
 // That only works because checkpoint 2 landed before checkpoint 3.
-loadRuns().then(() => {
-  const m = location.hash.match(/run=(\d+)/);
-  if (m) openRun(Number(m[1]));
-});
+// Config first: `connect()` needs to know whether to ask for a paced replay,
+// so a deep link must not open a run before the answer is in.
+loadConfig()
+  .then(loadRuns)
+  .then(() => {
+    const m = location.hash.match(/run=(\d+)/);
+    if (m) openRun(Number(m[1]));
+  });
 </script>

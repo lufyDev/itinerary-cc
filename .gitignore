@@ -6,3 +6,6 @@ workspace/
 workspace-ab/
 notes/raw-events.json
 .memory.json
+
+# hook state (per-session counters)
+.runtime/
